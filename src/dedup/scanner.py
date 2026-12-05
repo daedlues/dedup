@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import fnmatch
 import os
 import stat
 from collections import defaultdict
@@ -19,6 +20,17 @@ class DiscoveryResult:
     entries: list[FileEntry]
     warnings: list[ScanWarning]
     files_skipped: int
+
+
+def load_ignore_file(path: Path) -> tuple[str, ...]:
+    """Load glob ignore patterns from a text file (skipping blanks and # comments)."""
+    patterns: list[str] = []
+    for raw_line in path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        patterns.append(line)
+    return tuple(patterns)
 
 
 def _normalize_exclusions(
@@ -43,19 +55,57 @@ def _normalize_exclusions(
     return names, rel_paths
 
 
+def _normalize_ignore_patterns(patterns: Iterable[str]) -> tuple[str, ...]:
+    """Normalize glob ignore patterns to forward-slash form."""
+    normalized: list[str] = []
+    for raw in patterns:
+        cleaned = raw.strip().replace("\\", "/")
+        while cleaned.startswith("./"):
+            cleaned = cleaned[2:]
+        cleaned = cleaned.rstrip("/")
+        if cleaned:
+            normalized.append(cleaned)
+    return tuple(normalized)
+
+
+def _matches_ignore(
+    path: Path,
+    root: Path,
+    patterns: tuple[str, ...],
+) -> bool:
+    """Return True if path matches any glob ignore pattern."""
+    if not patterns:
+        return False
+    rel_posix = path.relative_to(root).as_posix()
+    name = path.name
+    for pattern in patterns:
+        if "/" in pattern:
+            if fnmatch.fnmatchcase(rel_posix, pattern):
+                return True
+        else:
+            if fnmatch.fnmatchcase(name, pattern) or fnmatch.fnmatchcase(
+                rel_posix, pattern
+            ):
+                return True
+    return False
+
+
 def _is_excluded_dir(
     dir_path: Path,
     root: Path,
     exclude_names: set[str],
     exclude_rel_paths: set[str],
+    ignore_patterns: tuple[str, ...],
 ) -> bool:
-    """Return True if a directory matches any exclusion rule."""
+    """Return True if a directory matches any exclusion or ignore rule."""
     if dir_path.name in exclude_names:
         return True
     if exclude_rel_paths:
         rel_posix = dir_path.relative_to(root).as_posix()
         if rel_posix in exclude_rel_paths:
             return True
+    if _matches_ignore(dir_path, root, ignore_patterns):
+        return True
     return False
 
 
@@ -65,8 +115,8 @@ def discover_files(
 ) -> DiscoveryResult:
     """Recursively enumerate regular files read-only under config.root.
 
-    Unreadable subdirectories and files are recorded as warnings rather than
-    aborting the scan.
+    Unreadable subdirectories, broken symlinks, symlink cycles, and stat errors
+    are recorded as warnings rather than aborting the scan.
     """
     root = config.root.resolve()
     if not root.exists():
@@ -79,11 +129,17 @@ def discover_files(
         pass
 
     exclude_names, exclude_rel_paths = _normalize_exclusions(config.exclude_dirs)
+    ignore_patterns = _normalize_ignore_patterns(config.ignore_patterns)
     entries: list[FileEntry] = []
     warnings: list[ScanWarning] = []
     files_skipped = 0
     seen_inodes: dict[tuple[int, int], Path] = {}
     stat_fn = os.stat if config.follow_symlinks else os.lstat
+
+    visited_dirs: set[tuple[int, int]] = set()
+    if config.follow_symlinks:
+        root_stat = os.stat(root)
+        visited_dirs.add((root_stat.st_dev, root_stat.st_ino))
 
     def on_walk_error(exc: OSError) -> None:
         failed_path = Path(exc.filename) if exc.filename else root
@@ -103,17 +159,52 @@ def discover_files(
     ):
         current_dir = Path(dirpath_str)
 
-        # Prune excluded subdirectories in-place so os.walk does not descend.
+        # Prune excluded/ignored/cyclic subdirectories in-place before descending.
         kept_dirs: list[str] = []
         for dirname in sorted(dirnames):
             candidate = current_dir / dirname
-            if _is_excluded_dir(candidate, root, exclude_names, exclude_rel_paths):
+            if _is_excluded_dir(
+                candidate,
+                root,
+                exclude_names,
+                exclude_rel_paths,
+                ignore_patterns,
+            ):
                 continue
+
+            if config.follow_symlinks:
+                try:
+                    dir_st = os.stat(candidate)
+                except OSError as exc:
+                    warnings.append(
+                        ScanWarning(
+                            path=candidate,
+                            stage="discover",
+                            message=exc.strerror or str(exc),
+                        )
+                    )
+                    continue
+                dir_key = (dir_st.st_dev, dir_st.st_ino)
+                if dir_key in visited_dirs:
+                    warnings.append(
+                        ScanWarning(
+                            path=candidate,
+                            stage="discover",
+                            message="Skipped symlink cycle",
+                        )
+                    )
+                    continue
+                visited_dirs.add(dir_key)
+
             kept_dirs.append(dirname)
         dirnames[:] = kept_dirs
 
         for filename in sorted(filenames):
             file_path = current_dir / filename
+            if _matches_ignore(file_path, root, ignore_patterns):
+                files_skipped += 1
+                continue
+
             try:
                 st = stat_fn(file_path)
             except OSError as exc:
@@ -140,11 +231,12 @@ def discover_files(
                 existing = seen_inodes.get(inode_key)
                 if existing is not None:
                     files_skipped += 1
+                    link_kind = "symlink" if file_path.is_symlink() else "hard link"
                     warnings.append(
                         ScanWarning(
                             path=file_path,
                             stage="discover",
-                            message=f"Skipped hard link to {existing}",
+                            message=f"Skipped {link_kind} to {existing}",
                         )
                     )
                     continue
