@@ -1,0 +1,23 @@
+Duplicate File Report
+=====================
+Root: /example/photos
+Files scanned: 142 (skipped: 3)
+Duplicate groups: 2 (3 redundant files)
+Estimated reclaimable space: 6.50 MiB (6,815,744 bytes)
+Scan duration: 0.048s
+
+Group 1: 3 files | 2.50 MiB each | 5.00 MiB reclaimable [byte-verified]
+  SHA-256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
+  - 2024/IMG_0001.jpg
+  - backups/IMG_0001_copy.jpg
+  - unsorted/vacation.jpg
+
+Group 2: 2 files | 1.50 MiB each | 1.50 MiB reclaimable [byte-verified]
+  SHA-256: 4b227777d4dd1fc61c6f884f48641d02b4d121d3fd328cb08b5531fcacdabf8a
+  - docs/report_final.pdf
+  - docs/archive/report_v2.pdf
+
+Warnings (1):
+  - [hash] /example/photos/private/locked.pdf: Permission denied
+
+Read-only scan complete. No files were modified or deleted.

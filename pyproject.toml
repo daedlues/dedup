@@ -5,9 +5,12 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "dedup"
 version = "0.1.0"
-description = "Brief description of the project."
+description = "Read-only CLI tool for finding duplicate files by content."
 requires-python = ">=3.10"
 dependencies = []
+
+[project.scripts]
+dedup = "dedup.cli:main"
 
 [project.optional-dependencies]
 dev = [
