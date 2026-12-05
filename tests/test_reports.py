@@ -7,8 +7,21 @@ import io
 import json
 from pathlib import Path
 
-from dedup.models import DuplicateGroup, ScanReport, ScanStats, ScanWarning
-from dedup.reports import export_csv, export_json, format_bytes, render_text_report
+from dedup.models import (
+    DuplicateGroup,
+    GroupRecommendation,
+    ScanReport,
+    ScanStats,
+    ScanWarning,
+)
+from dedup.reports import (
+    export_csv,
+    export_html,
+    export_json,
+    format_bytes,
+    render_html_report,
+    render_text_report,
+)
 
 
 def _sample_report(root: Path) -> ScanReport:
@@ -109,3 +122,63 @@ def test_export_csv_handles_commas_and_spaces(tmp_path: Path) -> None:
     assert rows[1][1] == "2048"
     assert rows[1][4] == "true"
     assert rows[1][5].endswith("file,1.txt")
+
+
+def test_reports_include_recommendations_and_html_escapes_special_chars(
+    tmp_path: Path,
+) -> None:
+    keep_file = tmp_path / "keep.txt"
+    weird_file = tmp_path / "<script>alert(1)</script>.txt"
+    rec = GroupRecommendation(
+        strategy="shortest-path",
+        keep=keep_file,
+        review_candidates=(weird_file,),
+        reason="Shortest relative path depth and length",
+    )
+    group = DuplicateGroup(
+        size=128,
+        sha256="c" * 64,
+        files=(keep_file, weird_file),
+        verified=True,
+        recommendation=rec,
+    )
+    report = ScanReport(
+        root=tmp_path,
+        groups=(group,),
+        warnings=(),
+        stats=ScanStats(
+            files_scanned=2,
+            files_skipped=0,
+            bytes_scanned=256,
+            candidate_groups=1,
+            duration_seconds=0.02,
+        ),
+    )
+
+    text = render_text_report(report)
+    assert "[KEEP] keep.txt" in text
+    assert "[REVIEW]" in text
+
+    json_buf = io.StringIO()
+    export_json(report, json_buf)
+    parsed = json.loads(json_buf.getvalue())
+    assert parsed["groups"][0]["recommendation"]["strategy"] == "shortest-path"
+    assert parsed["groups"][0]["recommendation"]["keep"] == str(keep_file)
+
+    csv_buf = io.StringIO()
+    export_csv(report, csv_buf)
+    rows = list(csv.reader(io.StringIO(csv_buf.getvalue())))
+    assert rows[0][-1] == "recommendation"
+    assert rows[1][-1] == "keep"
+    assert rows[2][-1] == "review"
+
+    html_doc = render_html_report(report)
+    assert "<!DOCTYPE html>" in html_doc
+    assert "badge-keep" in html_doc
+    assert "badge-review" in html_doc
+    assert "<script>alert(1)</script>" not in html_doc
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in html_doc
+
+    html_out = tmp_path / "report.html"
+    export_html(report, html_out)
+    assert html_out.read_text(encoding="utf-8") == html_doc

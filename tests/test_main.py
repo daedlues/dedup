@@ -137,3 +137,87 @@ def test_module_entrypoint_runs_cleanly(tmp_path: Path) -> None:
     )
     assert proc.returncode == 0
     assert "Duplicate groups: 1" in proc.stdout
+
+
+def test_cli_ignore_patterns_and_ignore_file(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    scan_dir = tmp_path / "scan"
+    scan_dir.mkdir()
+    (scan_dir / "a.txt").write_bytes(b"same content")
+    (scan_dir / "b.tmp").write_bytes(b"same content")
+    (scan_dir / "c.bak").write_bytes(b"same content")
+
+    ignore_file = tmp_path / ".dedupignore"
+    ignore_file.write_text("*.bak\n", encoding="utf-8")
+
+    exit_code = main(
+        [
+            str(scan_dir),
+            "--ignore",
+            "*.tmp",
+            "--ignore-file",
+            str(ignore_file),
+            "--no-progress",
+        ]
+    )
+    captured = capsys.readouterr()
+
+    assert exit_code == 0
+    assert "No duplicate files found." in captured.out
+
+
+def test_cli_symlinks_follow_detects_external_duplicate(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    scan_dir = tmp_path / "scan"
+    ext_dir = tmp_path / "ext"
+    scan_dir.mkdir()
+    ext_dir.mkdir()
+    (scan_dir / "a.txt").write_bytes(b"duplicate via link")
+    ext_file = ext_dir / "b.txt"
+    ext_file.write_bytes(b"duplicate via link")
+    (scan_dir / "linked.txt").symlink_to(ext_file)
+
+    exit_code = main([str(scan_dir), "--symlinks", "follow", "--no-progress"])
+    captured = capsys.readouterr()
+
+    assert exit_code == 0
+    assert "Duplicate groups: 1 (1 redundant files)" in captured.out
+
+
+def test_cli_html_export_with_recommendations_is_read_only(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    scan_dir = tmp_path / "data"
+    scan_dir.mkdir()
+    _populate_fixture_tree(scan_dir)
+    before = _snapshot_tree(scan_dir)
+    html_out = tmp_path / "report.html"
+
+    exit_code = main(
+        [
+            str(scan_dir),
+            "--exclude",
+            "ignored_dir",
+            "--recommend",
+            "shortest-path",
+            "--format",
+            "html",
+            "--output",
+            str(html_out),
+            "--no-progress",
+        ]
+    )
+    captured = capsys.readouterr()
+
+    assert exit_code == 0
+    assert "Wrote html report" in captured.err
+    html_text = html_out.read_text(encoding="utf-8")
+    assert "Duplicate File Report" in html_text
+    assert "badge-keep" in html_text
+    assert "badge-review" in html_text
+    assert _snapshot_tree(scan_dir) == before

@@ -11,8 +11,15 @@ from typing import TextIO
 
 from .hashing import find_duplicates
 from .models import ScanConfig, ScanReport, ScanStats
-from .reports import export_csv, export_json, format_bytes, render_text_report
-from .scanner import discover_files, group_by_size
+from .recommend import VALID_STRATEGIES, apply_recommendations
+from .reports import (
+    export_csv,
+    export_html,
+    export_json,
+    format_bytes,
+    render_text_report,
+)
+from .scanner import discover_files, group_by_size, load_ignore_file
 
 
 def run_scan(
@@ -42,6 +49,8 @@ def run_scan(
         config,
         progress_callback=on_hash,
     )
+    resolved_root = config.root.resolve()
+    groups = apply_recommendations(groups, config.recommend_strategy, resolved_root)
 
     if stream is not None:
         stream.write("\r" + " " * 60 + "\r")
@@ -57,7 +66,7 @@ def run_scan(
         duration_seconds=duration,
     )
     return ScanReport(
-        root=config.root.resolve(),
+        root=resolved_root,
         groups=tuple(groups),
         warnings=all_warnings,
         stats=stats,
@@ -91,11 +100,47 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
+        "-i",
+        "--ignore",
+        action="append",
+        default=[],
+        metavar="PATTERN",
+        help=(
+            "Glob pattern for files or relative paths to ignore, e.g. '*.tmp' "
+            "or 'logs/*.log' (may be specified multiple times)."
+        ),
+    )
+    parser.add_argument(
+        "--ignore-file",
+        type=Path,
+        default=None,
+        metavar="PATH",
+        help="Read additional glob ignore patterns from PATH (one per line).",
+    )
+    parser.add_argument(
+        "--symlinks",
+        choices=("skip", "follow"),
+        default="skip",
+        help=(
+            "Symbolic-link policy: 'skip' (default) or 'follow' "
+            "(with cycle detection)."
+        ),
+    )
+    parser.add_argument(
         "-f",
         "--format",
-        choices=("text", "json", "csv"),
+        choices=("text", "json", "csv", "html"),
         default="text",
         help="Output format (default: text).",
+    )
+    parser.add_argument(
+        "--recommend",
+        choices=VALID_STRATEGIES,
+        default="none",
+        help=(
+            "Attach non-destructive keep/review recommendations per group "
+            "(default: none; never deletes files)."
+        ),
     )
     parser.add_argument(
         "-o",
@@ -145,13 +190,23 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.chunk_size <= 0:
         parser.error("--chunk-size must be a positive integer")
 
+    ignore_patterns = list(args.ignore)
+    if args.ignore_file is not None:
+        try:
+            ignore_patterns.extend(load_ignore_file(args.ignore_file))
+        except OSError as exc:
+            print(f"Error reading ignore file: {exc}", file=sys.stderr)
+            return 1
+
     config = ScanConfig(
         root=args.directory,
         exclude_dirs=tuple(args.exclude),
+        ignore_patterns=tuple(ignore_patterns),
         min_size=args.min_size,
-        follow_symlinks=False,
+        follow_symlinks=args.symlinks == "follow",
         verify_bytes=not args.no_verify,
         chunk_size=args.chunk_size,
+        recommend_strategy=args.recommend,
     )
 
     show_progress = (not args.no_progress) and sys.stderr.isatty()
@@ -178,6 +233,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             export_json(report, args.output if args.output is not None else sys.stdout)
         elif args.format == "csv":
             export_csv(report, args.output if args.output is not None else sys.stdout)
+        elif args.format == "html":
+            export_html(report, args.output if args.output is not None else sys.stdout)
     except OSError as exc:
         print(f"Error writing output: {exc}", file=sys.stderr)
         return 1

@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from dedup.models import ScanConfig
-from dedup.scanner import discover_files, group_by_size
+from dedup.scanner import discover_files, group_by_size, load_ignore_file
 
 
 def test_discover_recursive_and_exclude_dirs(tmp_path: Path) -> None:
@@ -118,3 +118,63 @@ def test_discover_invalid_root_raises(tmp_path: Path) -> None:
     regular_file.write_bytes(b"abc")
     with pytest.raises(NotADirectoryError):
         discover_files(ScanConfig(root=regular_file))
+
+
+def test_ignore_patterns_filter_files_and_dirs(tmp_path: Path) -> None:
+    (tmp_path / "keep.txt").write_bytes(b"abc")
+    (tmp_path / "scratch.tmp").write_bytes(b"abc")
+    logs = tmp_path / "logs"
+    logs.mkdir()
+    (logs / "app.log").write_bytes(b"abc")
+    (logs / "readme.txt").write_bytes(b"abc")
+    cache = tmp_path / "cache_v1"
+    cache.mkdir()
+    (cache / "inside.txt").write_bytes(b"abc")
+
+    config = ScanConfig(
+        root=tmp_path,
+        ignore_patterns=("*.tmp", "logs/*.log", "cache_*"),
+    )
+    result = discover_files(config)
+
+    assert sorted(e.path.name for e in result.entries) == ["keep.txt", "readme.txt"]
+    assert result.files_skipped == 2
+
+
+def test_load_ignore_file_skips_comments_and_blanks(tmp_path: Path) -> None:
+    ignore_file = tmp_path / ".dedupignore"
+    ignore_file.write_text("# comment\n\n  *.tmp  \nlogs/*.log\n", encoding="utf-8")
+    assert load_ignore_file(ignore_file) == ("*.tmp", "logs/*.log")
+
+
+def test_follow_symlinks_external_file_and_broken_link_warning(tmp_path: Path) -> None:
+    scan_dir = tmp_path / "scan"
+    ext_dir = tmp_path / "external"
+    scan_dir.mkdir()
+    ext_dir.mkdir()
+
+    (scan_dir / "local.txt").write_bytes(b"same")
+    ext_file = ext_dir / "remote.txt"
+    ext_file.write_bytes(b"same")
+    (scan_dir / "link_to_remote.txt").symlink_to(ext_file)
+    (scan_dir / "broken.txt").symlink_to(ext_dir / "does_not_exist.txt")
+
+    result = discover_files(ScanConfig(root=scan_dir, follow_symlinks=True))
+    assert sorted(e.path.name for e in result.entries) == [
+        "link_to_remote.txt",
+        "local.txt",
+    ]
+    assert len(result.warnings) == 1
+    assert result.warnings[0].stage == "stat"
+    assert result.warnings[0].path.name == "broken.txt"
+
+
+def test_follow_symlinks_detects_directory_cycle(tmp_path: Path) -> None:
+    sub = tmp_path / "sub"
+    sub.mkdir()
+    (sub / "file.txt").write_bytes(b"payload")
+    (sub / "loop").symlink_to(tmp_path)
+
+    result = discover_files(ScanConfig(root=tmp_path, follow_symlinks=True))
+    assert [e.path.name for e in result.entries] == ["file.txt"]
+    assert any("symlink cycle" in w.message.lower() for w in result.warnings)
