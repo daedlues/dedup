@@ -1,90 +1,86 @@
-# dedup — Read-Only Duplicate File Finder
+# dedup
 
-A strictly **read-only** Python CLI and desktop GUI tool that recursively scans a folder, identifies content-identical files (even with different names), and reports duplicate groups and estimated reclaimable space.
+**dedup** is a read-only duplicate file finder for the command line and desktop. It scans a folder recursively, groups files with identical contents—even when they have different names—and estimates how much disk space you could reclaim.
 
-> **Safety guarantee:** `dedup` never deletes, moves, renames, or modifies any files. It only reads file metadata and contents to generate reports and advisory recommendations.
+By design, `dedup` never deletes, moves, renames, or modifies your files. It only reads them so you can safely review duplicate groups before deciding what to clean up on your own.
 
 ## Features
 
-- **Content-based detection:** Matches identical files regardless of filename, and never treats same-name files with different contents as duplicates.
-- **Multi-stage pipeline:** Size pre-filtering -> 4 KiB prefix hash -> chunked SHA-256 -> byte-for-byte verification (enabled by default).
-- **Fault-tolerant scanning:** Unreadable files/directories, broken symlinks, and permission errors are recorded as warnings without crashing.
-- **Directory exclusions & glob ignore patterns:** Exclude folders by name or relative path (`--exclude`), ignore files/paths via glob patterns (`--ignore`, `--ignore-file`).
-- **Symlink & hard-link safe:** Skips symlinks by default (`--symlinks skip`), or follows them safely with cycle detection (`--symlinks follow`); deduplicates hard links sharing `(st_dev, st_ino)`.
-- **Multiple output formats:** Human-readable text, JSON, CSV, and self-contained HTML (`--format text|json|csv|html`).
-- **Non-destructive recommendations:** Advisory `KEEP` / `REVIEW` suggestions (`--recommend oldest|newest|shortest-path`) without ever deleting anything.
-- **Read-only desktop GUI:** Built-in `tkinter` reviewer (`dedup-gui` or `python -m dedup.gui`) for inspecting duplicate groups and exporting reports.
-- **Zero runtime dependencies:** Uses only the Python `>=3.10` standard library.
+- **Matches by content, not filename:** Finds identical copies regardless of file name and ignores files that merely share the same name with different contents.
+- **Read-only and safe:** Never alters your files; unreadable folders or files are reported as warnings without stopping the scan.
+- **Flexible filtering:** Skip specific folders, ignore files matching wildcard patterns, load ignore lists from a file, or control whether symbolic links are followed.
+- **Helpful reports:** View results directly in your terminal or export them as standalone HTML, JSON, or CSV files.
+- **Advisory recommendations:** Optionally mark one copy to keep and others to review based on oldest file, newest file, or shortest path.
+- **Desktop reviewer included:** Inspect duplicate groups and export reports from a simple built-in window if you prefer a visual interface.
 
-## Setup
+## Requirements
+
+- Python 3.10 or newer
+- No third-party packages required (uses only the Python standard library; `tkinter` is needed only for the desktop interface)
+
+## Installation
+
+Clone or download the repository, then install `dedup` with `pip`:
 
 ```bash
-cd ~/Projects/dedup
-
+git clone <repository-url>
+cd dedup
 python3 -m venv .venv
 source .venv/bin/activate
-
-python -m pip install -e ".[dev]"
+python -m pip install .
 ```
 
-## CLI Usage
+After installation, both `dedup` (command-line tool) and `dedup-gui` (desktop reviewer) are available in your terminal. You can also run them as modules with `python -m dedup` and `python -m dedup.gui`.
 
-Run via `dedup` or `python -m dedup`:
+## Quick Start
+
+Scan a folder and print a human-readable report:
 
 ```bash
-# Human-readable report
 dedup /path/to/folder
-
-# Exclude folders and ignore glob patterns
-dedup /path/to/folder --exclude .git --exclude node_modules --ignore "*.tmp" --ignore "logs/*.log"
-
-# Load ignore patterns from a file (e.g. .dedupignore)
-dedup /path/to/folder --ignore-file .dedupignore
-
-# Follow symbolic links safely (with cycle detection)
-dedup /path/to/folder --symlinks follow
-
-# Export standalone HTML report with non-destructive keep/review recommendations
-dedup /path/to/folder --recommend shortest-path --format html --output report.html
-
-# Export JSON or CSV to a file
-dedup /path/to/folder --format json --output duplicates.json
-dedup /path/to/folder --format csv --output duplicates.csv
-
-# Include 0-byte (empty) files
-dedup /path/to/folder --min-size 0
 ```
 
-### CLI Options
-
-| Flag | Default | Description |
-| --- | --- | --- |
-| `directory` | *(required)* | Source directory to scan recursively (read-only). |
-| `-e`, `--exclude DIR` | *(none)* | Directory name or relative path to exclude (repeatable). |
-| `-i`, `--ignore PATTERN` | *(none)* | Glob pattern for files or relative paths to ignore (repeatable). |
-| `--ignore-file PATH` | *(none)* | Load additional glob ignore patterns from `PATH` (one per line). |
-| `--symlinks` | `skip` | Symbolic-link policy: `skip` or `follow` (with cycle detection). |
-| `-f`, `--format` | `text` | Output format: `text`, `json`, `csv`, or `html`. |
-| `--recommend` | `none` | Non-destructive keep/review strategy: `none`, `oldest`, `newest`, `shortest-path`. |
-| `-o`, `--output PATH` | stdout | Write report to `PATH` instead of stdout. |
-| `--min-size BYTES` | `1` | Minimum file size in bytes (`0` includes empty files). |
-| `--no-verify` | `false` | Skip byte-for-byte verification after SHA-256 match. |
-| `--chunk-size BYTES` | `65536` | Read buffer size in bytes. |
-| `--no-progress` | `false` | Disable stderr progress indicator. |
-
-## Desktop GUI (Read-Only Reviewer)
-
-Launch the Tkinter desktop reviewer to inspect duplicate groups interactively and export reports:
+Or launch the read-only desktop reviewer:
 
 ```bash
 dedup-gui /path/to/folder
-# or
-python -m dedup.gui /path/to/folder
 ```
 
-## Development
+## Examples
+
+Exclude specific folders and ignore temporary files:
 
 ```bash
-pytest -v
-ruff check src tests
+dedup ~/Documents --exclude .git --exclude node_modules --ignore "*.tmp" --ignore "logs/*.log"
 ```
+
+Load ignore patterns from a text file (one pattern per line, `#` for comments):
+
+```bash
+dedup ~/Documents --ignore-file .dedupignore
+```
+
+Generate a standalone HTML report with keep/review recommendations:
+
+```bash
+dedup ~/Photos --recommend shortest-path --format html --output duplicates.html
+```
+
+Export results to JSON or CSV for spreadsheets or scripts:
+
+```bash
+dedup ~/Photos --format json --output duplicates.json
+dedup ~/Photos --format csv --output duplicates.csv
+```
+
+Include empty (0-byte) files or follow symbolic links safely:
+
+```bash
+dedup ~/Projects --min-size 0 --symlinks follow
+```
+
+Run `dedup --help` at any time to see all available options and defaults.
+
+## License
+
+This project is licensed under the MIT License. See [LICENSE](LICENSE) for details.

@@ -6,6 +6,8 @@ build-backend = "setuptools.build_meta"
 name = "dedup"
 version = "0.2.0"
 description = "Read-only CLI and desktop GUI tool for finding duplicate files by content."
+readme = "README.md"
+license = { file = "LICENSE" }
 requires-python = ">=3.10"
 dependencies = []
 
